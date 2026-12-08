@@ -108,6 +108,22 @@ try {
     $invalidNameRejected = $false
     try { & $launchCommand } catch { $invalidNameRejected = $_.Exception.Message -like 'Use an account name*' }
     Assert-True $invalidNameRejected 'Launcher accepted an invalid account name.'
+
+    foreach ($launcherName in @('Stop-SshServer', 'Cleanup-SshServer')) {
+        $env:SSH_SETUP_SCRIPT = "C:\folder with spaces\$launcherName.ps1"
+        $env:SSH_SETUP_USERNAME = ''
+        $lifecycleLauncher = [IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) "$launcherName.cmd"))
+        $lifecycleCommand = [regex]::Match($lifecycleLauncher, '(?m)^"%SSH_SETUP_POWERSHELL%" -NoProfile -ExecutionPolicy Bypass -Command "([^\r\n]+)"\r?$')
+        Assert-True $lifecycleCommand.Success "Missing launch command for $launcherName."
+        & ([scriptblock]::Create($lifecycleCommand.Groups[1].Value))
+        Assert-True ($script:launchRecord.Verb -eq 'RunAs') "$launcherName does not request elevation."
+        Assert-True ($script:launchRecord.Arguments[5] -ceq ('"' + $env:SSH_SETUP_SCRIPT + '"')) "$launcherName lost its script path."
+        if ($launcherName -eq 'Cleanup-SshServer') {
+            $env:SSH_SETUP_USERNAME = 'sshuser'
+            & ([scriptblock]::Create($lifecycleCommand.Groups[1].Value))
+            Assert-True ($script:launchRecord.Arguments[7] -eq 'sshuser') 'Legacy cleanup username was not forwarded.'
+        }
+    }
 } finally {
     $env:SSH_SETUP_SCRIPT = $previousPath
     $env:SSH_SETUP_USERNAME = $previousUserName

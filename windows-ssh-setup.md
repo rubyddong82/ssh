@@ -4,6 +4,8 @@ Run the PowerShell commands below on the Windows PC you want to access remotely,
 
 For automated setup, double-click [Setup-SshServer.cmd](Setup-SshServer.cmd), or run `.\Setup-SshServer.cmd` in PowerShell and accept the administrator prompt. The launcher runs [Setup-SshServer.ps1](Setup-SshServer.ps1) with the required flags. It prompts for a new local account's password, configures `sshd`, and displays local addresses and the public IPv4 address. See [README.md](README.md) for details.
 
+To turn SSH off while keeping the account/password, use `Stop-SshServer.cmd`. To uninstall the server and delete tracked setup-created accounts and their credentials, use `Cleanup-SshServer.cmd`. For an untracked account created by an earlier version, run `.\Cleanup-SshServer.cmd sshuser` as described in the README. Each operation prints a diagnostic log path at startup.
+
 ## 1. Check the SSH client
 
 Modern Windows 10/11 PCs commonly have the OpenSSH client available. Check with:

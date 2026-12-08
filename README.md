@@ -36,6 +36,48 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup-SshServer.ps1
 
 If the account already exists, the script reuses it **without changing its password or permissions**. Enter its existing Windows password when connecting. To change an existing local account's password, use **Settings → Accounts → Sign-in options → Password** on that PC. A Windows Hello PIN is not an SSH password.
 
+## Turn SSH off or remove it
+
+Run these locally on the Windows PC, or double-click their `.cmd` files. Each launcher requests administrator access and keeps its output window open.
+
+| Command | Result | Account and password |
+| --- | --- | --- |
+| `.\Stop-SshServer.cmd` | Stops `sshd`, disables startup, and disables the standard SSH firewall rule. | Kept for reuse. |
+| `.\Cleanup-SshServer.cmd` | Stops SSH, uninstalls the server feature, removes the standard firewall rule, and deletes tracked setup-created accounts. | Tracked accounts and their login credentials are removed. |
+| `.\Setup-SshServer.cmd` | Installs/enables the server again. | Reuses an existing account's password, or prompts for a new one when the account is absent. |
+
+Setup records each newly created account's name and Windows SID in the administrator-protected registry at `HKLM\SOFTWARE\rubyddong82\WindowsSshSetup\Accounts`. Cleanup uses the SID to avoid deleting a replacement account with the same name. Pre-existing accounts, renamed accounts, and the account running cleanup are kept. Their passwords are not changed.
+
+**If you ran an earlier version before account tracking was added**, explicitly name its account when cleaning up:
+
+```powershell
+.\Cleanup-SshServer.cmd sshuser
+```
+
+Replace `sshuser` if you chose another name. This opts that account into cleanup only if its description is still the earlier script's `SSH login account` marker and it is not the account running cleanup. Other untracked accounts are kept.
+
+Cleanup keeps the SSH client, server configuration/host keys and configuration backups in `%ProgramData%\ssh`, user profile files, and diagnostic logs. Passwords are never stored in script files, registry tracking, or logs. Deleting a setup-created Windows account removes that account's password-based login; cleanup does not blank the password of an account you keep. Router port forwarding must be removed separately.
+
+## Logs and slow Windows installation
+
+OpenSSH itself is a small component. Its Windows Feature on Demand installation can wait on Windows servicing, Windows Update, network access, or update policies; the elapsed time is not a download-size indicator. See [Microsoft's installation troubleshooting](https://learn.microsoft.com/en-us/troubleshoot/windows-server/system-management-components/cant-install-openssh-features).
+
+The scripts display their current step and create a transcript in:
+
+```text
+%ProgramData%\rubyddong82\WindowsSshSetup\Logs
+```
+
+The exact log filename is printed at startup. While checking, installing or removing the feature, the script prints an elapsed-time update every 10 seconds and any changed latest entry from the system DISM log. Password prompts are hidden; typed passwords are not logged.
+
+To watch Windows' full servicing log in another PowerShell window:
+
+```powershell
+Get-Content "$env:WINDIR\Logs\DISM\dism.log" -Tail 30 -Wait
+```
+
+Press **Ctrl+C in that log-viewing window** to stop following the log. If text is selected in a classic console window, press **Esc** to resume console output. Avoid launching a second setup or cleanup while an installation is still running. Updating the repository does not change a copy already running; it gets the new logging on its next launch.
+
 ## Connect from the other PC
 
 Use one of the printed local addresses, for example:
@@ -72,9 +114,10 @@ To check script syntax, repeatable configuration edits, preservation of `Match` 
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-SetupSsh.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-LifecycleSsh.ps1
 ```
 
-These checks mock launcher process creation and never run the installation steps or change accounts, services, or firewall rules. They do not replace testing a real connection after setup.
+These checks mock process creation, Windows servicing, account deletion, registry tracking, services and firewall commands. They do not change your PC's SSH setup or replace testing a real connection after setup.
 
 ## References
 

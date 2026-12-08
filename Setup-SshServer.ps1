@@ -19,6 +19,9 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+# DISM's generic progress overlay can hide the useful setup messages in PowerShell 5.1.
+$ProgressPreference = 'SilentlyContinue'
+. (Join-Path $PSScriptRoot 'SshServer.Common.ps1')
 
 function Read-NewAccountPassword {
     $password = Read-Host 'Enter a password for the new account' -AsSecureString
@@ -84,6 +87,8 @@ if ($env:OS -ne 'Windows_NT') {
 if (-not [Environment]::Is64BitProcess) {
     throw 'Open 64-bit Windows PowerShell as administrator and run the script again.'
 }
+Start-SshOperationLog -Operation Setup
+try {
 $UserName = $UserName.ToLowerInvariant()
 Import-Module Microsoft.PowerShell.LocalAccounts
 
@@ -97,6 +102,7 @@ if ($null -eq $account) {
     $password = Read-NewAccountPassword
     try {
         $account = New-LocalUser -Name $UserName -Password $password -Description 'SSH login account'
+        Register-SshSetupAccount -UserName $account.Name -Sid $account.SID.Value
     } finally {
         $password.Dispose()
     }
@@ -107,15 +113,16 @@ if ($null -eq $account) {
     Write-Host "Reusing local account '$UserName'. Use its existing Windows password."
 }
 
-Write-Host 'Checking the Windows OpenSSH Server feature...'
-$capabilityName = 'OpenSSH.Server~~~~0.0.1.0'
-$capability = Get-WindowsCapability -Online -Name $capabilityName
+Write-SshStep 'Checking the Windows OpenSSH Server feature...'
+$capability = Invoke-SshWindowsCapability -Operation Check
 if ($capability.State -ne 'Installed') {
-    $installation = Add-WindowsCapability -Online -Name $capabilityName
+    Write-SshStep 'Installing OpenSSH Server using Windows servicing/Windows Update...'
+    $installation = Invoke-SshWindowsCapability -Operation Install
     if ($installation.RestartNeeded) {
         throw 'Windows requires a restart. Restart this PC, then run this script again; the account will be reused.'
     }
 }
+Write-SshStep 'OpenSSH Server feature is installed. Configuring the service...'
 
 $sshdExe = Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe'
 if (-not (Test-Path -LiteralPath $sshdExe)) {
@@ -221,3 +228,9 @@ if ((Test-Path -LiteralPath $hostKeyPath) -and (Test-Path -LiteralPath $sshKeyge
 Write-Host "`nUse the account password, not a Windows Hello PIN. Keep this PC awake."
 Write-Host 'For different networks, configure router port forwarding or connect the machines using a VPN.'
 Write-Host 'A public IP may belong to a VPN/proxy or carrier-grade NAT; public IP lookup does not open an internet route.'
+} catch {
+    Write-SshStep "ERROR: $($_.Exception.Message)"
+    throw
+} finally {
+    Stop-Transcript | Out-Null
+}
