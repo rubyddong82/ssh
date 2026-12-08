@@ -1,0 +1,8 @@
+# Passwords, private keys, and machine-specific SSH configuration do not belong here.
+*.key
+*.pem
+id_rsa*
+id_ed25519*
+ssh_host_*
+sshd_config*
+*.backup.*
