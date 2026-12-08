@@ -4,27 +4,35 @@ Set up a Windows PC so another machine can connect to it over SSH. The script in
 
 ## Run on the PC you want to access
 
-Clone this repository, then open **64-bit Windows PowerShell as administrator** and change into the cloned folder:
+Clone this repository, then run the launcher from PowerShell:
 
 ```powershell
 git clone https://github.com/rubyddong82/ssh.git
 cd ssh
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup-SshServer.ps1
+.\Setup-SshServer.cmd
 ```
 
 If Git is missing, install [Git for Windows](https://git-scm.com/install/windows) first, or download this repository as a ZIP and extract it. The commands above assume you are running from the directory where you want the clone.
 
-`-ExecutionPolicy Bypass` applies to the launched PowerShell process. It does not change the machine's persistent execution policy. Organizational policies may still prevent scripts or feature installation.
+You can also **double-click `Setup-SshServer.cmd`** in File Explorer. Accept the Windows administrator prompt. The launcher opens a 64-bit Windows PowerShell window and supplies the necessary flags; that window stays open so you can read the public IP and connection commands.
+
+The launcher uses `-ExecutionPolicy Bypass` for the launched PowerShell processes. It does not change the machine's persistent execution policy. Organizational policies may still prevent scripts or feature installation.
 
 The default account is `sshuser`. If it does not exist, the script asks you to enter and confirm a nonempty password at hidden prompts. Windows password policy also applies. The account is added to the standard Users group.
 
 To choose another local account name:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup-SshServer.ps1 -UserName tony
+.\Setup-SshServer.cmd tony
 ```
 
 Names must start with a letter and use up to 20 letters, digits, underscores, or hyphens. They are normalized to lowercase.
+
+For direct script execution from an already elevated 64-bit Windows PowerShell window, the equivalent command is:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup-SshServer.ps1
+```
 
 If the account already exists, the script reuses it **without changing its password or permissions**. Enter its existing Windows password when connecting. To change an existing local account's password, use **Settings → Accounts → Sign-in options → Password** on that PC. A Windows Hello PIN is not an SSH password.
 
@@ -60,13 +68,13 @@ For the manual setup steps and Git installation notes, see [windows-ssh-setup.md
 
 ## Read-only checks
 
-To check script syntax, repeatable configuration edits, preservation of `Match` rules, and password confirmation:
+To check script syntax, repeatable configuration edits, preservation of `Match` rules, password confirmation, and launcher arguments:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-SetupSsh.ps1
 ```
 
-These checks never run the installation steps or change accounts, services, or firewall rules. They do not replace testing a real connection after setup.
+These checks mock launcher process creation and never run the installation steps or change accounts, services, or firewall rules. They do not replace testing a real connection after setup.
 
 ## References
 

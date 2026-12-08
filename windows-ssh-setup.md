@@ -2,7 +2,7 @@
 
 Run the PowerShell commands below on the Windows PC you want to access remotely, unless a step says otherwise.
 
-For automated setup, run [Setup-SshServer.ps1](Setup-SshServer.ps1) using the instructions in [README.md](README.md). It prompts for a new local account's password, configures `sshd`, and displays local addresses and the public IPv4 address.
+For automated setup, double-click [Setup-SshServer.cmd](Setup-SshServer.cmd), or run `.\Setup-SshServer.cmd` in PowerShell and accept the administrator prompt. The launcher runs [Setup-SshServer.ps1](Setup-SshServer.ps1) with the required flags. It prompts for a new local account's password, configures `sshd`, and displays local addresses and the public IPv4 address. See [README.md](README.md) for details.
 
 ## 1. Check the SSH client
 

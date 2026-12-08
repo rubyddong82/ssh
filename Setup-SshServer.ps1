@@ -4,9 +4,9 @@
 .SYNOPSIS
 Sets up Windows OpenSSH Server and a local password login.
 .EXAMPLE
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup-SshServer.ps1
+.\Setup-SshServer.cmd
 .EXAMPLE
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup-SshServer.ps1 -UserName tony
+.\Setup-SshServer.cmd tony
 .NOTES
 Run locally in an elevated, 64-bit Windows PowerShell window.
 Existing local accounts keep their current password and permissions.

@@ -79,4 +79,37 @@ foreach ($values in @(
     }
     Assert-True $rejected 'An empty or mismatched password was accepted.'
 }
-Write-Host 'PASS: script parses; configuration editing is repeatable and preserves Match rules; password confirmation rejects empty or mismatched input.'
+
+# Inspect and exercise the launch command with process creation mocked: no UAC or setup.
+$launcherPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'Setup-SshServer.cmd'
+$launcherText = [IO.File]::ReadAllText($launcherPath)
+$commandMatch = [regex]::Match($launcherText, '(?m)^"%SSH_SETUP_POWERSHELL%" -NoProfile -ExecutionPolicy Bypass -Command "([^\r\n]+)"\r?$')
+Assert-True $commandMatch.Success 'Could not find the launcher PowerShell command.'
+$launchCommand = [scriptblock]::Create($commandMatch.Groups[1].Value)
+function Start-Process {
+    param([string]$FilePath, [string]$Verb, [string[]]$ArgumentList)
+    $script:launchRecord = @{ FilePath = $FilePath; Verb = $Verb; Arguments = $ArgumentList }
+}
+$previousPath = $env:SSH_SETUP_SCRIPT
+$previousUserName = $env:SSH_SETUP_USERNAME
+try {
+    # Spaces and shell metacharacters must remain data, including quotes around the path.
+    $env:SSH_SETUP_SCRIPT = "C:\folder with spaces & parentheses (test)\user's files\Setup-SshServer.ps1"
+    $env:SSH_SETUP_USERNAME = ''
+    & $launchCommand
+    Assert-True ($script:launchRecord.Verb -eq 'RunAs') 'Launcher does not request elevation.'
+    Assert-True ($script:launchRecord.Arguments[2] -eq '-ExecutionPolicy' -and $script:launchRecord.Arguments[3] -eq 'Bypass') 'Execution policy flags missing.'
+    Assert-True ($script:launchRecord.Arguments -contains '-NoExit') 'Output window would close immediately.'
+    Assert-True ($script:launchRecord.Arguments[5] -ceq ('"' + $env:SSH_SETUP_SCRIPT + '"')) 'Script path quoting was lost.'
+    $env:SSH_SETUP_USERNAME = 'tony'
+    & $launchCommand
+    Assert-True ($script:launchRecord.Arguments[6] -eq '-UserName' -and $script:launchRecord.Arguments[7] -eq 'tony') 'Custom username was not forwarded.'
+    $env:SSH_SETUP_USERNAME = 'invalid name; anything'
+    $invalidNameRejected = $false
+    try { & $launchCommand } catch { $invalidNameRejected = $_.Exception.Message -like 'Use an account name*' }
+    Assert-True $invalidNameRejected 'Launcher accepted an invalid account name.'
+} finally {
+    $env:SSH_SETUP_SCRIPT = $previousPath
+    $env:SSH_SETUP_USERNAME = $previousUserName
+}
+Write-Host 'PASS: script parses; configuration edits preserve Match rules; password confirmation is checked; launcher requests elevation and quotes paths correctly.'
