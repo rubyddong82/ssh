@@ -7,7 +7,7 @@ function Write-SshStep {
 }
 
 function Start-SshOperationLog {
-    param([ValidateSet('Setup', 'Stop', 'Cleanup')][string]$Operation)
+    param([ValidateSet('Setup', 'Stop', 'Cleanup', 'Diagnose')][string]$Operation)
     $logDirectory = Join-Path $env:ProgramData 'rubyddong82\WindowsSshSetup\Logs'
     New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
     $logPath = Join-Path $logDirectory "$Operation-$([DateTime]::Now.ToString('yyyyMMdd-HHmmss-fffffff')).log"
@@ -16,10 +16,16 @@ function Start-SshOperationLog {
 }
 
 function Invoke-SshWindowsCapability {
-    param([ValidateSet('Check', 'Install', 'Remove')][string]$Operation)
+    param(
+        [ValidateSet('Check', 'Install', 'Remove')][string]$Operation,
+        [ValidateRange(1, 7200)][int]$TimeoutSeconds = 600
+    )
     Write-SshStep "Windows servicing: $Operation OpenSSH Server. This can take several minutes."
     $dismLog = Join-Path $env:WINDIR 'Logs\DISM\dism.log'
+    $cbsLog = Join-Path $env:WINDIR 'Logs\CBS\CBS.log'
     Write-SshStep "Windows servicing log: $dismLog"
+    Write-SshStep "Windows component servicing log: $cbsLog"
+    Write-SshStep "Script wait limit: $TimeoutSeconds seconds. A running job alone does not prove installation progress."
     $job = Start-Job -ArgumentList $Operation -ScriptBlock {
         param($Action)
         $ErrorActionPreference = 'Stop'
@@ -33,16 +39,25 @@ function Invoke-SshWindowsCapability {
     }
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $lastReport = -10.0
-    $previousDismLine = ''
+    $previousLogLines = @{}
     try {
         while ($job.State -in @('NotStarted', 'Running')) {
+            if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+                foreach ($logPath in @($dismLog, $cbsLog)) {
+                    Write-Host "`nLast 30 lines of ${logPath}:"
+                    Get-Content -LiteralPath $logPath -Tail 30 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+                }
+                throw "Windows servicing $Operation exceeded the $TimeoutSeconds-second script wait limit. Its result is unknown; the Windows operation has NOT been cancelled. Do not start another setup/cleanup. Run Diagnose-SshServer.cmd and inspect the saved logs. If servicing remains stuck, save your work and restart Windows normally before retrying."
+            }
             if ($timer.Elapsed.TotalSeconds - $lastReport -ge 10) {
                 $lastReport = $timer.Elapsed.TotalSeconds
-                Write-SshStep ("Windows servicing $Operation still running ({0:N0} seconds elapsed)." -f $lastReport)
-                $latestDismLine = Get-Content -LiteralPath $dismLog -Tail 1 -ErrorAction SilentlyContinue
-                if ($latestDismLine -and $latestDismLine -cne $previousDismLine) {
-                    Write-Host "Latest system DISM entry: $latestDismLine"
-                    $previousDismLine = $latestDismLine
+                Write-SshStep ("Windows servicing $Operation job has not returned ({0:N0} seconds elapsed)." -f $lastReport)
+                foreach ($logPath in @($dismLog, $cbsLog)) {
+                    $latestLine = Get-Content -LiteralPath $logPath -Tail 1 -ErrorAction SilentlyContinue
+                    if ($latestLine -and $latestLine -cne $previousLogLines[$logPath]) {
+                        Write-Host "Latest system log entry (${logPath}): $latestLine"
+                        $previousLogLines[$logPath] = $latestLine
+                    }
                 }
             }
             Wait-Job -Job $job -Timeout 1 | Out-Null

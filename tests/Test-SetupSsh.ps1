@@ -109,7 +109,7 @@ try {
     try { & $launchCommand } catch { $invalidNameRejected = $_.Exception.Message -like 'Use an account name*' }
     Assert-True $invalidNameRejected 'Launcher accepted an invalid account name.'
 
-    foreach ($launcherName in @('Stop-SshServer', 'Cleanup-SshServer')) {
+    foreach ($launcherName in @('Stop-SshServer', 'Cleanup-SshServer', 'Diagnose-SshServer')) {
         $env:SSH_SETUP_SCRIPT = "C:\folder with spaces\$launcherName.ps1"
         $env:SSH_SETUP_USERNAME = ''
         $lifecycleLauncher = [IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) "$launcherName.cmd"))

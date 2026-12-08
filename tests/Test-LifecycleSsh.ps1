@@ -29,6 +29,7 @@ function Reset-TestState {
     $script:failAccountRemoval = $false
     $script:jobState = 'Running'
     $script:jobThrows = $false
+    $script:neverComplete = $false
 }
 
 # Registry/account mocks. The tracking records live only in an in-memory dictionary.
@@ -123,7 +124,10 @@ function Start-Job {
     $result = & $ScriptBlock $ArgumentList
     return [pscustomobject]@{ State = $script:jobState; Operation = $ArgumentList; Result = $result }
 }
-function Wait-Job { param($Job, $Timeout) $Job.State = 'Completed' }
+function Wait-Job {
+    param($Job, $Timeout)
+    if ($script:neverComplete) { Start-Sleep -Milliseconds 1100 } else { $Job.State = 'Completed' }
+}
 function Get-Content {
     [CmdletBinding()]
     param([string]$LiteralPath, [int]$Tail)
@@ -203,4 +207,15 @@ $script:jobThrows = $true
 $servicingErrorReported = $false
 try { $null = Invoke-SshWindowsCapability -Operation Check } catch { $servicingErrorReported = $_.Exception.Message -eq 'Simulated servicing failure' }
 Assert-True ($servicingErrorReported -and $script:events -contains 'remove-job') 'A servicing failure was swallowed or its completed job leaked.'
+
+Reset-TestState
+$script:neverComplete = $true
+$timeoutReported = $false
+try {
+    $null = Invoke-SshWindowsCapability -Operation Install -TimeoutSeconds 1
+} catch {
+    $timeoutReported = $_.Exception.Message -like '*script wait limit*NOT been cancelled*'
+}
+Assert-True $timeoutReported 'A running servicing job could keep the script waiting indefinitely.'
+Assert-True ($script:events -notcontains 'remove-job') 'Timeout removed a job whose servicing operation might still be running.'
 Write-Host 'PASS: scripts parse; stop preserves credentials; cleanup removes only owned accounts; legacy opt-in is guarded; servicing failures propagate.'

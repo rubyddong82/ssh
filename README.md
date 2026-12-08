@@ -68,7 +68,17 @@ The scripts display their current step and create a transcript in:
 %ProgramData%\rubyddong82\WindowsSshSetup\Logs
 ```
 
-The exact log filename is printed at startup. While checking, installing or removing the feature, the script prints an elapsed-time update every 10 seconds and any changed latest entry from the system DISM log. Password prompts are hidden; typed passwords are not logged.
+The exact log filename is printed at startup. While checking, installing or removing the feature, the script prints an elapsed-time update every 10 seconds and any changed latest entry from the system DISM and CBS logs. A job that has not returned is not evidence of installation progress. Password prompts are hidden; typed passwords are not logged.
+
+Each servicing call has a **10-minute script wait limit**. If exceeded, the script prints recent DISM and CBS entries and reports the operation's result as unknown. It does **not** terminate Windows servicing, claim that installation failed or completed, or launch another attempt. Its background job can still be running. If the operation remains stuck, save work and restart Windows normally before retrying.
+
+For a stalled existing run, open a separate terminal in this repository and run:
+
+```powershell
+.\Diagnose-SshServer.cmd
+```
+
+This saves Windows build details, service/process status, pending-restart markers, relevant update policies and recent DISM/CBS logs. It starts no capability query, installation, removal or repair, so it can collect evidence while servicing is blocked. The diagnostic transcript path is printed at startup. `Internal_Finalize` alone is not an installation result or an error code; the CBS entries can provide the missing context. Update policies and log excerpts may include internal server names or paths, so review them before sharing publicly.
 
 To watch Windows' full servicing log in another PowerShell window:
 
