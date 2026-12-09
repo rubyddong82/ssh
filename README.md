@@ -30,6 +30,8 @@ Names must start with a letter and use up to 20 letters, digits, underscores, or
 
 The default port is **22**. If port 22 cannot be bound, the script tries **2222**, including when WSL mirrored networking already uses port 22. It prints the selected port and updates the firewall and connection commands. Existing servers are reused without contacting Windows Update again.
 
+The SSH firewall rule applies to Domain, Private and Public network profiles, including home Wi-Fi that Windows has classified as Public. Stop and Cleanup disable or remove this same rule.
+
 To explicitly choose a username and port:
 
 ```powershell

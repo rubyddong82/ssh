@@ -249,12 +249,12 @@ try {
 Write-Host "Allowing inbound SSH on TCP port $Port in Windows Firewall..."
 $ruleName = 'OpenSSH-Server-In-TCP'
 if (Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue) {
-    Set-NetFirewallRule -Name $ruleName -Enabled True -Direction Inbound -Action Allow
+    Set-NetFirewallRule -Name $ruleName -Enabled True -Direction Inbound -Action Allow -Profile Any
     Get-NetFirewallRule -Name $ruleName | Get-NetFirewallPortFilter |
         Set-NetFirewallPortFilter -Protocol TCP -LocalPort $Port
 } else {
     New-NetFirewallRule -Name $ruleName -DisplayName 'OpenSSH Server (sshd)' `
-        -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort $Port | Out-Null
+        -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort $Port -Profile Any | Out-Null
 }
 
 $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
