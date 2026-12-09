@@ -14,7 +14,9 @@ Existing local accounts keep their current password and permissions.
 [CmdletBinding()]
 param(
     [ValidatePattern('^[a-z][a-z0-9_-]{0,19}$')]
-    [string]$UserName = 'sshuser'
+    [string]$UserName = 'sshuser',
+    [ValidateRange(1, 65535)]
+    [int]$Port = 22
 )
 
 Set-StrictMode -Version Latest
@@ -63,7 +65,7 @@ function Read-NewAccountPassword {
 }
 
 function Enable-GlobalPasswordAuthentication {
-    param([AllowEmptyString()][string]$ConfigText)
+    param([AllowEmptyString()][string]$ConfigText, [int]$Port = 22)
 
     # Edit only the global section; preserve per-user/group/address Match rules.
     $matchSection = [regex]::Match($ConfigText, '(?im)^[\t ]*Match[\t ]+')
@@ -78,7 +80,45 @@ function Enable-GlobalPasswordAuthentication {
         '(?im)^[\t ]*PasswordAuthentication(?:[\t ]+|[\t ]*=[\t ]*)[^\r\n]*(?:\r?\n|$)',
         ''
     )
-    return "PasswordAuthentication yes`r`n" + $globalText + $matchText
+    $globalText = [regex]::Replace(
+        $globalText,
+        '(?im)^[\t ]*Port(?:[\t ]+|[\t ]*=[\t ]*)[^\r\n]*(?:\r?\n|$)',
+        ''
+    )
+    return "PasswordAuthentication yes`r`nPort $Port`r`n" + $globalText + $matchText
+}
+
+function Test-SshPortAvailable {
+    param([int]$Port, [int]$ServiceProcessId = 0)
+    $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
+    if ($listeners.Count -gt 0) {
+        return ($ServiceProcessId -gt 0 -and @($listeners | Where-Object { $_.OwningProcess -ne $ServiceProcessId }).Count -eq 0)
+    }
+    # WSL mirrored listeners and some reservations are invisible to the Windows TCP table.
+    foreach ($address in @([Net.IPAddress]::Any, [Net.IPAddress]::IPv6Any)) {
+        if ($address.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetworkV6 -and -not [Net.Sockets.Socket]::OSSupportsIPv6) { continue }
+        $listener = [Net.Sockets.TcpListener]::new($address, $Port)
+        try {
+            $listener.Server.ExclusiveAddressUse = $true
+            if ($address.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetworkV6) { $listener.Server.DualMode = $false }
+            $listener.Start()
+        } catch {
+            return $false
+        } finally {
+            $listener.Stop()
+        }
+    }
+    return $true
+}
+
+function Resolve-SshServerPort {
+    param([int]$RequestedPort, [bool]$ExplicitPort, [int]$ServiceProcessId = 0)
+    if (Test-SshPortAvailable -Port $RequestedPort -ServiceProcessId $ServiceProcessId) { return $RequestedPort }
+    if (-not $ExplicitPort -and $RequestedPort -eq 22 -and (Test-SshPortAvailable -Port 2222 -ServiceProcessId $ServiceProcessId)) {
+        Write-Warning 'Port 22 is occupied or unavailable (for example, WSL mirrored networking). Using port 2222 for Windows SSH.'
+        return 2222
+    }
+    throw "TCP port $RequestedPort is unavailable. Choose a free port using -Port, or Setup-SshServer.cmd USERNAME PORT."
 }
 
 if ($env:OS -ne 'Windows_NT') {
@@ -113,30 +153,42 @@ if ($null -eq $account) {
     Write-Host "Reusing local account '$UserName'. Use its existing Windows password."
 }
 
-Write-SshStep 'Checking the Windows OpenSSH Server feature...'
-$capability = Invoke-SshWindowsCapability -Operation Check
-if ($capability.State -ne 'Installed') {
-    Write-SshStep 'Installing OpenSSH Server using Windows servicing/Windows Update...'
-    $installation = Invoke-SshWindowsCapability -Operation Install
-    if ($installation.RestartNeeded) {
-        throw 'Windows requires a restart. Restart this PC, then run this script again; the account will be reused.'
+$sshdExe = Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe'
+if ((Test-Path -LiteralPath $sshdExe) -and (Get-Service -Name sshd -ErrorAction SilentlyContinue)) {
+    Write-SshStep 'Existing Windows OpenSSH server found. Reusing it without contacting Windows Update.'
+} else {
+    Write-SshStep 'Checking the Windows OpenSSH Server feature...'
+    $capability = Invoke-SshWindowsCapability -Operation Check
+    if ($capability.State -ne 'Installed') {
+        Write-SshStep 'Installing OpenSSH Server using Windows servicing/Windows Update...'
+        $installation = Invoke-SshWindowsCapability -Operation Install
+        if ($installation.RestartNeeded) {
+            throw 'Windows requires a restart. Restart this PC, then run this script again; the account will be reused.'
+        }
     }
 }
 Write-SshStep 'OpenSSH Server feature is installed. Configuring the service...'
 
-$sshdExe = Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe'
 if (-not (Test-Path -LiteralPath $sshdExe)) {
     throw "OpenSSH Server installation did not provide $sshdExe."
 }
-Set-Service -Name sshd -StartupType Automatic
-Start-Service -Name sshd
+$serviceInfo = Get-CimInstance Win32_Service -Filter 'Name="sshd"'
+$serviceWasRunning = $serviceInfo.State -eq 'Running'
+$Port = Resolve-SshServerPort -RequestedPort $Port -ExplicitPort $PSBoundParameters.ContainsKey('Port') -ServiceProcessId $serviceInfo.ProcessId
+Write-SshStep "Configuring Windows SSH on TCP port $Port."
 $configPath = Join-Path $env:ProgramData 'ssh\sshd_config'
 if (-not (Test-Path -LiteralPath $configPath)) {
-    throw "The sshd service did not generate $configPath."
+    $defaultConfig = Join-Path $env:WINDIR 'System32\OpenSSH\sshd_config_default'
+    New-Item -ItemType Directory -Path (Split-Path $configPath -Parent) -Force | Out-Null
+    Copy-Item -LiteralPath $defaultConfig -Destination $configPath
 }
+# Generate only missing host keys so configuration can be checked before first startup.
+$sshKeygen = Join-Path $env:WINDIR 'System32\OpenSSH\ssh-keygen.exe'
+& $sshKeygen -A
+if ($LASTEXITCODE -ne 0) { throw 'Could not generate missing SSH host keys.' }
 
 $originalText = [IO.File]::ReadAllText($configPath)
-$updatedText = Enable-GlobalPasswordAuthentication -ConfigText $originalText
+$updatedText = Enable-GlobalPasswordAuthentication -ConfigText $originalText -Port $Port
 $backupPath = $null
 try {
     if ($updatedText -cne $originalText) {
@@ -150,8 +202,23 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'sshd rejected the configuration.' }
 
     # Match rules can override global settings. Check the selected account too.
-    $effectiveConfig = @(& $sshdExe -T -f $configPath -C "user=$UserName,host=localhost,addr=127.0.0.1")
-    if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the effective SSH configuration.' }
+    $previousPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $effectiveConfig = @(& $sshdExe -T -f $configPath -C "user=$UserName,host=localhost,addr=127.0.0.1" 2>&1 | ForEach-Object { $_.ToString() })
+        $effectiveExitCode = $LASTEXITCODE
+        if ($effectiveExitCode -ne 0 -and ($effectiveConfig -match 'ga_init, unable to resolve user')) {
+            Write-Warning 'Windows could not evaluate per-user group rules in this validation process. Checking global settings; verify any Match rules with an actual SSH login.'
+            $effectiveConfig = @(& $sshdExe -T -f $configPath 2>&1 | ForEach-Object { $_.ToString() })
+            $effectiveExitCode = $LASTEXITCODE
+        }
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+    if ($effectiveExitCode -ne 0) {
+        $effectiveConfig | ForEach-Object { Write-Host $_ }
+        throw "Could not inspect the effective SSH configuration (sshd exit $effectiveExitCode)."
+    }
     if ($effectiveConfig -notcontains 'passwordauthentication yes') {
         throw 'An existing Match rule disables password authentication for this account.'
     }
@@ -162,34 +229,37 @@ try {
             throw 'Existing AuthenticationMethods rules require more than a password. Review sshd_config.'
         }
     }
-    if ($effectiveConfig -notcontains 'port 22') {
-        throw 'This script expects SSH on port 22. Your existing server uses another port.'
+    if ($effectiveConfig -notcontains "port $Port") {
+        throw "The effective SSH configuration does not use the selected port $Port."
     }
-    Restart-Service -Name sshd
+    Set-Service -Name sshd -StartupType Automatic
+    if ($serviceWasRunning) { Restart-Service -Name sshd } else { Start-Service -Name sshd }
     (Get-Service -Name sshd).WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
 } catch {
     if ($null -ne $backupPath) {
         Copy-Item -LiteralPath $backupPath -Destination $configPath -Force
         Write-Warning 'Restored the previous SSH configuration.'
-        try { Restart-Service -Name sshd } catch { Write-Warning $_.Exception.Message }
+        try {
+            if ($serviceWasRunning) { Restart-Service -Name sshd } else { Stop-Service -Name sshd }
+        } catch { Write-Warning $_.Exception.Message }
     }
     throw
 }
 
-Write-Host 'Allowing inbound SSH on TCP port 22 in Windows Firewall...'
+Write-Host "Allowing inbound SSH on TCP port $Port in Windows Firewall..."
 $ruleName = 'OpenSSH-Server-In-TCP'
 if (Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue) {
     Set-NetFirewallRule -Name $ruleName -Enabled True -Direction Inbound -Action Allow
     Get-NetFirewallRule -Name $ruleName | Get-NetFirewallPortFilter |
-        Set-NetFirewallPortFilter -Protocol TCP -LocalPort 22
+        Set-NetFirewallPortFilter -Protocol TCP -LocalPort $Port
 } else {
     New-NetFirewallRule -Name $ruleName -DisplayName 'OpenSSH Server (sshd)' `
-        -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 | Out-Null
+        -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort $Port | Out-Null
 }
 
-$listeners = @(Get-NetTCPConnection -State Listen -LocalPort 22 -ErrorAction SilentlyContinue)
+$listeners = @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
 if ($listeners.Count -eq 0) {
-    throw 'No listener was found on port 22. Check ListenAddress in sshd_config and the sshd service logs.'
+    throw "No listener was found on port $Port. Check ListenAddress in sshd_config and the sshd service logs."
 }
 
 Write-Host "`nSSH server is running. Login account: $UserName"
@@ -197,7 +267,7 @@ $addresses = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
     $_.AddressState -eq 'Preferred' -and $_.IPAddress -notmatch '^(127\.|169\.254\.)'
 } | Select-Object -ExpandProperty IPAddress -Unique)
 Write-Host 'Local network connection commands (choose the address reachable from your other PC):'
-foreach ($address in $addresses) { Write-Host "  ssh $UserName@$address" }
+foreach ($address in $addresses) { Write-Host "  ssh -p $Port $UserName@$address" }
 if ($addresses.Count -eq 0) { Write-Host '  No usable local IPv4 address found. Check ipconfig.' }
 
 Write-Host "`nLooking up your public IPv4 address using api.ipify.org..."
@@ -210,10 +280,9 @@ try {
         throw 'The IP lookup service did not return a valid IPv4 address.'
     }
     Write-Host "Public IPv4 address: $publicAddress"
-    Write-Host "Internet connection command (requires router port forwarding to this PC):"
-    Write-Host "  ssh $UserName@$publicAddress"
-    Write-Host "If external port 2222 forwards to this PC's port 22:"
-    Write-Host "  ssh -p 2222 $UserName@$publicAddress"
+    Write-Host "Internet command (requires forwarding external TCP port $Port to this PC's port $Port):"
+    Write-Host "  ssh -p $Port $UserName@$publicAddress"
+    Write-Host 'If you choose a different external router port, use that external port with ssh -p.'
 } catch {
     Write-Warning "SSH setup completed, but public IP lookup failed: $($_.Exception.Message)"
     Write-Host "Try later: Invoke-RestMethod -Uri 'https://api.ipify.org'"

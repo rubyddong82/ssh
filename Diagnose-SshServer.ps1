@@ -23,6 +23,13 @@ try {
     Get-Service -Name sshd, wuauserv, bits, TrustedInstaller -ErrorAction SilentlyContinue |
         Select-Object Name, Status, StartType | Format-Table -AutoSize | Out-Host
 
+    Write-SshStep 'Recent SSH service errors and listeners:'
+    Get-WinEvent -LogName 'OpenSSH/Admin' -MaxEvents 12 -ErrorAction SilentlyContinue |
+        Select-Object TimeCreated, Id, Message | Format-List | Out-Host
+    Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+        Where-Object { $_.LocalPort -in @(22, 2222) } |
+        Select-Object LocalAddress, LocalPort, OwningProcess | Format-Table -AutoSize | Out-Host
+
     Write-SshStep 'Servicing processes (CPU is cumulative, not proof of current activity):'
     Get-Process -Name TiWorker, TrustedInstaller, dism, DismHost -ErrorAction SilentlyContinue |
         Select-Object ProcessName, Id, CPU, StartTime | Format-Table -AutoSize | Out-Host

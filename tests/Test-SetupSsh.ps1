@@ -8,7 +8,7 @@ $parseErrors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($setupPath, [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count -gt 0) { throw ($parseErrors | Out-String) }
 
-foreach ($functionName in @('Enable-GlobalPasswordAuthentication', 'Read-NewAccountPassword')) {
+foreach ($functionName in @('Enable-GlobalPasswordAuthentication', 'Read-NewAccountPassword', 'Resolve-SshServerPort')) {
     $definition = $ast.Find({
         param($node)
         $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName
@@ -40,6 +40,27 @@ foreach ($config in $cases) {
         Assert-True ($result.Substring($newSection.Index) -ceq $config.Substring($section.Index)) 'A Match section was modified.'
     }
 }
+
+$customPortConfig = Enable-GlobalPasswordAuthentication -ConfigText "Port 22`nPort 2022`nMatch Group administrators`n    AuthorizedKeysFile test`n" -Port 2222
+Assert-True ($customPortConfig -match '(?m)^Port 2222\r?$') 'Custom port was not configured.'
+Assert-True (@([regex]::Matches($customPortConfig, '(?m)^Port ')).Count -eq 1) 'Old global port directives were kept.'
+Assert-True ((Enable-GlobalPasswordAuthentication -ConfigText $customPortConfig -Port 2222) -ceq $customPortConfig) 'Custom port configuration was not repeatable.'
+
+function Test-SshPortAvailable {
+    param([int]$Port, [int]$ServiceProcessId)
+    return $script:availablePorts -contains $Port
+}
+$script:availablePorts = @(22, 2222)
+Assert-True ((Resolve-SshServerPort -RequestedPort 22 -ExplicitPort $false) -eq 22) 'Available default port was changed.'
+$script:availablePorts = @(2222)
+Assert-True ((Resolve-SshServerPort -RequestedPort 22 -ExplicitPort $false) -eq 2222) 'Occupied default port did not fall back to 2222.'
+$explicitPortRejected = $false
+try { $null = Resolve-SshServerPort -RequestedPort 22 -ExplicitPort $true } catch { $explicitPortRejected = $true }
+Assert-True $explicitPortRejected 'An explicitly requested unavailable port was silently changed.'
+$script:availablePorts = @()
+$unavailablePortsRejected = $false
+try { $null = Resolve-SshServerPort -RequestedPort 22 -ExplicitPort $false } catch { $unavailablePortsRejected = $true }
+Assert-True $unavailablePortsRejected 'Setup accepted a port when both defaults were unavailable.'
 
 # Mock only password input; account creation and service changes are never called.
 function Read-Host {
@@ -92,10 +113,12 @@ function Start-Process {
 }
 $previousPath = $env:SSH_SETUP_SCRIPT
 $previousUserName = $env:SSH_SETUP_USERNAME
+$previousPort = $env:SSH_SETUP_PORT
 try {
     # Spaces and shell metacharacters must remain data, including quotes around the path.
     $env:SSH_SETUP_SCRIPT = "C:\folder with spaces & parentheses (test)\user's files\Setup-SshServer.ps1"
     $env:SSH_SETUP_USERNAME = ''
+    $env:SSH_SETUP_PORT = ''
     & $launchCommand
     Assert-True ($script:launchRecord.Verb -eq 'RunAs') 'Launcher does not request elevation.'
     Assert-True ($script:launchRecord.Arguments[2] -eq '-ExecutionPolicy' -and $script:launchRecord.Arguments[3] -eq 'Bypass') 'Execution policy flags missing.'
@@ -104,6 +127,16 @@ try {
     $env:SSH_SETUP_USERNAME = 'tony'
     & $launchCommand
     Assert-True ($script:launchRecord.Arguments[6] -eq '-UserName' -and $script:launchRecord.Arguments[7] -eq 'tony') 'Custom username was not forwarded.'
+    $env:SSH_SETUP_PORT = '2222'
+    & $launchCommand
+    Assert-True ($script:launchRecord.Arguments[8] -eq '-Port' -and $script:launchRecord.Arguments[9] -eq '2222') 'Custom port was not forwarded.'
+    foreach ($invalidPort in @('0', '65536', '22;anything')) {
+        $env:SSH_SETUP_PORT = $invalidPort
+        $invalidPortRejected = $false
+        try { & $launchCommand } catch { $invalidPortRejected = $_.Exception.Message -like 'Port must be*' }
+        Assert-True $invalidPortRejected 'Launcher accepted an invalid port.'
+    }
+    $env:SSH_SETUP_PORT = ''
     $env:SSH_SETUP_USERNAME = 'invalid name; anything'
     $invalidNameRejected = $false
     try { & $launchCommand } catch { $invalidNameRejected = $_.Exception.Message -like 'Use an account name*' }
@@ -127,5 +160,6 @@ try {
 } finally {
     $env:SSH_SETUP_SCRIPT = $previousPath
     $env:SSH_SETUP_USERNAME = $previousUserName
+    $env:SSH_SETUP_PORT = $previousPort
 }
 Write-Host 'PASS: script parses; configuration edits preserve Match rules; password confirmation is checked; launcher requests elevation and quotes paths correctly.'

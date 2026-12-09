@@ -1,6 +1,6 @@
 # Windows SSH server setup
 
-Set up a Windows PC so another machine can connect to it over SSH. The script installs OpenSSH Server, configures password authentication, starts `sshd` automatically, and allows TCP port 22 through Windows Firewall. It also prints local connection commands, the public IPv4 address, and the server host key fingerprint.
+Set up a Windows PC so another machine can connect to it over SSH. The script installs OpenSSH Server, configures password authentication, starts `sshd` automatically, and allows the selected TCP port through Windows Firewall. It also prints local connection commands, the public IPv4 address, and the server host key fingerprint.
 
 ## Run on the PC you want to access
 
@@ -27,6 +27,16 @@ To choose another local account name:
 ```
 
 Names must start with a letter and use up to 20 letters, digits, underscores, or hyphens. They are normalized to lowercase.
+
+The default port is **22**. If port 22 cannot be bound, the script tries **2222**, including when WSL mirrored networking already uses port 22. It prints the selected port and updates the firewall and connection commands. Existing servers are reused without contacting Windows Update again.
+
+To explicitly choose a username and port:
+
+```powershell
+.\Setup-SshServer.cmd sshuser 2222
+```
+
+An explicitly requested occupied port produces an error. The setup configures and validates the port before starting the service, so a port conflict cannot prevent it from applying the new port.
 
 For direct script execution from an already elevated 64-bit Windows PowerShell window, the equivalent command is:
 
@@ -96,11 +106,17 @@ Use one of the printed local addresses, for example:
 ssh sshuser@192.168.1.20
 ```
 
+If the selected port is 2222, use:
+
+```powershell
+ssh -p 2222 sshuser@192.168.1.20
+```
+
 Compare the fingerprint with the server's output before accepting the host key, then enter the account password. Run `exit` to disconnect.
 
 The public IPv4 lookup contacts `https://api.ipify.org` with a 10-second timeout. A failed lookup leaves the SSH setup in place and prints a command to retry it.
 
-For internet access, configure a VPN between the machines or forward a router port to this PC's TCP port 22. For example, if external port 2222 forwards to port 22:
+For internet access, configure a VPN between the machines or forward a router port to this PC's selected SSH port. For example, if external port 2222 forwards to the selected internal port:
 
 ```powershell
 ssh -p 2222 sshuser@YOUR_PUBLIC_IP
@@ -112,7 +128,7 @@ The script configures the Windows firewall; router configuration is a separate s
 
 - Repeat runs reuse the account and installed feature. If Windows requests a reboot, restart and run the script again.
 - Before changing `sshd_config`, the script makes a timestamped backup beside it. It preserves `Match` sections, validates the configuration, and restores the backup if validation or restart fails.
-- The script enables global password authentication and expects port 22. Existing per-user, per-group, or per-address restrictions remain in effect. It checks effective password settings for a localhost connection; address-specific rules and organizational policies may still restrict remote access.
+- The script enables global password authentication and sets the selected port. Existing per-user, per-group, or per-address restrictions remain in effect. It tries to check effective password settings for a localhost connection. If Windows reports `ga_init, unable to resolve user` during this check despite the local account existing, it warns and validates global settings instead. Actual password login and any `Match` rules still need a connection test; address-specific rules and organizational policies may restrict remote access.
 - A successful listener check confirms the local service is listening. Test the actual connection from your other machine to verify the complete network path and credentials.
 - A failed run may leave an account, installed feature, or service created by an earlier step. Follow the reported error and rerun after correcting it.
 
