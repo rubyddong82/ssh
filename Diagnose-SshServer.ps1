@@ -22,6 +22,8 @@ try {
     Write-Host ('sshd.exe exists: {0}' -f (Test-Path -LiteralPath (Join-Path $env:WINDIR 'System32\OpenSSH\sshd.exe')))
     Get-Service -Name sshd, wuauserv, bits, TrustedInstaller -ErrorAction SilentlyContinue |
         Select-Object Name, Status, StartType | Format-Table -AutoSize | Out-Host
+    Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\OpenSSH' -ErrorAction SilentlyContinue |
+        Select-Object DefaultShell | Format-List | Out-Host
 
     Write-SshStep 'Recent SSH service errors and listeners:'
     Get-WinEvent -LogName 'OpenSSH/Admin' -MaxEvents 12 -ErrorAction SilentlyContinue |

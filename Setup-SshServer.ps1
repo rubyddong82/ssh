@@ -232,6 +232,7 @@ try {
     if ($effectiveConfig -notcontains "port $Port") {
         throw "The effective SSH configuration does not use the selected port $Port."
     }
+    $sshShell = Set-SshDefaultPowerShell
     Set-Service -Name sshd -StartupType Automatic
     if ($serviceWasRunning) { Restart-Service -Name sshd } else { Start-Service -Name sshd }
     (Get-Service -Name sshd).WaitForStatus('Running', [TimeSpan]::FromSeconds(20))

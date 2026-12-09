@@ -48,6 +48,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup-SshServer.ps1
 
 If the account already exists, the script reuses it **without changing its password or permissions**. Enter its existing Windows password when connecting. To change an existing local account's password, use **Settings → Accounts → Sign-in options → Password** on that PC. A Windows Hello PIN is not an SSH password.
 
+New SSH sessions open **PowerShell 7 (`pwsh`)** when an installed executable is available, with **Windows PowerShell 5.1** as the fallback. Commands such as `ls` work directly. An existing Command Prompt session keeps its shell until you exit and reconnect.
+
+Setup sets `HKLM\SOFTWARE\OpenSSH\DefaultShell` to the full executable path. For Microsoft Store/MSIX installations, it uses the actual packaged executable rather than an alias inside the installing user's profile. Re-run setup after a package update if its versioned executable path changes. Stop and Cleanup keep this shell preference along with the server configuration.
+
 ## Turn SSH off or remove it
 
 Run these locally on the Windows PC, or double-click their `.cmd` files. Each launcher requests administrator access and keeps its output window open.

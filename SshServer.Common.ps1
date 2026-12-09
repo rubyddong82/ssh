@@ -83,6 +83,38 @@ function Assert-SshWindowsEnvironment {
     }
 }
 
+function Get-SshPowerShellPath {
+    foreach ($candidate in @(
+        (Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'),
+        'C:\Tools\pwsh\pwsh.exe'
+    )) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+    }
+    # Use the actual packaged executable, not an alias in the installing user's profile.
+    if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
+        $packages = @(Get-AppxPackage -Name Microsoft.PowerShell -ErrorAction SilentlyContinue | Sort-Object Version -Descending)
+        foreach ($package in $packages) {
+            if ($package.InstallLocation) {
+                $candidate = Join-Path $package.InstallLocation 'pwsh.exe'
+                if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+            }
+        }
+    }
+    $fallback = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    if (Test-Path -LiteralPath $fallback -PathType Leaf) { return $fallback }
+    throw 'No usable PowerShell executable was found for the SSH default shell.'
+}
+
+function Set-SshDefaultPowerShell {
+    $shellPath = Get-SshPowerShellPath
+    if (-not (Test-Path -LiteralPath 'HKLM:\SOFTWARE\OpenSSH')) {
+        New-Item -Path 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null
+    }
+    New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value $shellPath -PropertyType String -Force | Out-Null
+    Write-SshStep "New SSH sessions will use PowerShell: $shellPath"
+    return $shellPath
+}
+
 function Register-SshSetupAccount {
     param([string]$UserName, [string]$Sid)
     # HKLM requires administrator access. Store identity only, never a password.
